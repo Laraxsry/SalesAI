@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import {
+    AGENT_ROLES,
+    AGENT_ROLE_IDS,
+    AgentConfigInput,
+    AgentUpdateInput,
+    REALTIME_VOICES,
+    findAgentRole,
     ProductInput,
     KnowledgeSourceInput,
     EmbedConfigInput,
@@ -507,3 +513,29 @@ describe('isTourNavigableUrl', () => {
         expect(isTourNavigableUrl('https://www.salesai.example/pricing', {})).toBe(false);
     });
 });
+
+describe('agent categories', () => {
+    it('every category has a label, a known default voice and a sane speaking speed', () => {
+        const voices = new Set(REALTIME_VOICES.map((v) => v.id));
+        expect(AGENT_ROLES.map((r) => r.id)).toEqual(AGENT_ROLE_IDS);
+        for (const role of AGENT_ROLES) {
+            expect(role.label).toBeTruthy();
+            expect(voices.has(role.defaultVoice)).toBe(true);
+            expect(role.speechSpeed).toBeGreaterThanOrEqual(0.8);
+            expect(role.speechSpeed).toBeLessThanOrEqual(1.2);
+        }
+    });
+
+    it('unknown or missing categories are sales agents', () => {
+        expect(findAgentRole(undefined).id).toBe('sales');
+        expect(findAgentRole('nope').id).toBe('sales');
+        expect(findAgentRole('guide').id).toBe('guide');
+    });
+
+    it('new agents default to sales; updates accept a category and reject unknown ones', () => {
+        expect(AgentConfigInput.parse({ productId: 'p', name: 'A' }).persona.role).toBe('sales');
+        expect(AgentUpdateInput.parse({ persona: { role: 'teacher' } }).persona.role).toBe('teacher');
+        expect(() => AgentUpdateInput.parse({ persona: { role: 'pirate' } })).toThrow();
+    });
+});
+

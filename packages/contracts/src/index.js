@@ -222,6 +222,104 @@ export const REALTIME_VOICES = [
     { id: 'ballad', label: 'Ballad (Yumuşak, Anlatıcı)' }
 ];
 
+/**
+ * Agent categories — what job the agent does on the visitor's side. The
+ * category picks the agent's identity, job rules and way of speaking in the
+ * system prompt (packages/agent/src/agent-roles.js owns that prompt text) and
+ * how fast it talks (`speechSpeed`, the realtime voice's output speed). Only
+ * the 'custom' category uses `persona.instructions` — the owner's own prompt
+ * for that agent; the ready-made categories run on their built-in rules.
+ * 'sales' is the default so agents saved before this field existed keep their
+ * exact behavior.
+ *
+ * `defaultVoice`, `defaultTone` and `defaultGoals` only pre-fill the console's
+ * new-agent form; the owner can change all of them.
+ */
+export const AGENT_ROLE_IDS = ['sales', 'teacher', 'guide', 'support', 'custom'];
+export const AgentRole = z.enum(AGENT_ROLE_IDS);
+
+/** Max length of an agent's owner-written instructions (its own prompt). */
+export const AGENT_INSTRUCTIONS_MAX = 4000;
+
+export const AGENT_ROLES = [
+    {
+        id: 'sales',
+        label: 'Satış temsilcisi',
+        description: 'Ürününüzü tanıtır, ihtiyacı anlar ve müşteriyi bir sonraki adıma taşır.',
+        speaking: 'Akıcı, enerjik ve ikna edici konuşur.',
+        namePlaceholder: 'Satış Asistanı',
+        defaultVoice: 'cedar',
+        speechSpeed: 1,
+        defaultTone: 'consultative, persuasive, concise, outcome-focused',
+        defaultGoals: [
+            'Müşterinin ihtiyacını hızlıca anlamak',
+            'Ürün değerini iş sonucuna bağlayarak anlatmak',
+            'Uygun olduğunda demo veya sonraki adıma ilerletmek'
+        ]
+    },
+    {
+        id: 'teacher',
+        label: 'Öğretmen',
+        description: 'Site üzerinden bir konuyu adım adım öğretir, anlaşılıp anlaşılmadığını kontrol eder.',
+        speaking: 'Biraz daha yavaş ve net konuşur, önemli kavramları vurgular.',
+        namePlaceholder: 'Eğitim Asistanı',
+        defaultVoice: 'marin',
+        speechSpeed: 0.92,
+        defaultTone: 'patient, encouraging, clear',
+        defaultGoals: [
+            'Öğrencinin seviyesini anlamak',
+            'Konuyu küçük adımlarla ve örneklerle anlatmak',
+            'Kısa sorularla anlaşıldığını kontrol etmek'
+        ]
+    },
+    {
+        id: 'guide',
+        label: 'Rehber',
+        description: 'Siteyi tanıtır; aranan sayfayı açar ve neyin nerede olduğunu ekranda gösterir.',
+        speaking: 'Kısa, sıcak ve yön gösteren cümlelerle konuşur.',
+        namePlaceholder: 'Rehber Asistan',
+        defaultVoice: 'coral',
+        speechSpeed: 1,
+        defaultTone: 'friendly, clear, welcoming',
+        defaultGoals: [
+            'Ziyaretçinin ne aradığını anlamak',
+            'Onu doğru sayfaya ya da bölüme götürmek',
+            'Neyin nerede olduğunu ekranda göstermek'
+        ]
+    },
+    {
+        id: 'support',
+        label: 'Müşteri desteği',
+        description: 'Soruları yanıtlar, sorunu adım adım çözer, gerekirse ekibe aktarır.',
+        speaking: 'Sakin ve güven veren bir tonla, acele etmeden konuşur.',
+        namePlaceholder: 'Destek Asistanı',
+        defaultVoice: 'sage',
+        speechSpeed: 0.96,
+        defaultTone: 'calm, empathetic, precise',
+        defaultGoals: [
+            'Sorunu net olarak anlamak',
+            'Çözümü adım adım göstermek',
+            'Çözülemeyen konuyu ekibe aktarmak'
+        ]
+    },
+    {
+        id: 'custom',
+        label: 'Özel',
+        description: 'Rolünü tamamen siz tanımlarsınız: danışman, karşılama asistanı ya da bambaşka bir şey.',
+        speaking: 'Sizin talimatlarınıza göre konuşur.',
+        namePlaceholder: 'AI Asistan',
+        defaultVoice: 'cedar',
+        speechSpeed: 1,
+        defaultTone: 'friendly, expert, concise',
+        defaultGoals: []
+    }
+];
+
+/** The category entry for a role id; unknown/missing values are sales agents. */
+export function findAgentRole(id) {
+    return AGENT_ROLES.find((r) => r.id === id) || AGENT_ROLES[0];
+}
+
 export const AgentConfigInput = z.object({
     productId: z.string(),
     name: z.string().min(1),
@@ -234,7 +332,9 @@ export const AgentConfigInput = z.object({
             // 'custom' default mirrors the Mongoose schema default — see
             // Agent.js's comment for why 'marketing' would be unsafe here.
             archetype: z.enum(['marketing', 'technical', 'custom']).default('custom'),
-            voice: z.string().default('cedar')
+            voice: z.string().default('cedar'),
+            role: AgentRole.default('sales'),
+            instructions: z.string().max(AGENT_INSTRUCTIONS_MAX).default('')
         })
         .default({}),
     avatarProvider: AvatarProvider.default('voice-only'),
@@ -269,7 +369,9 @@ export const AgentUpdateInput = z.object({
             goals: z.array(z.string()).optional(),
             guardrails: z.array(z.string()).optional(),
             archetype: z.enum(['marketing', 'technical', 'custom']).optional(),
-            voice: z.string().optional()
+            voice: z.string().optional(),
+            role: AgentRole.optional(),
+            instructions: z.string().max(AGENT_INSTRUCTIONS_MAX).optional()
         })
         .optional(),
     avatarProvider: AvatarProvider.optional(),

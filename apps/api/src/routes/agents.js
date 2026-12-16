@@ -25,6 +25,7 @@ import { requireAuth } from '@repo/auth';
 import { shareToken, buildEmbedSnippet, logAudit, extractRequestMeta, AUDIT_ACTIONS } from '@repo/utils';
 import { retrieve } from '@repo/rag';
 import { getLLM, generatePlaybookDraft } from '@repo/ai';
+import { getRolePrompt } from '@repo/agent';
 import { getSdkVersion } from '../services/sdk-bundle.js';
 import { requestTimeout } from '../middleware/request-timeout.js';
 import { chatRateLimit } from '../middleware/public-rate-limits.js';
@@ -229,6 +230,8 @@ agentsRouter.patch('/:id', requireAuth, validate({ body: AgentUpdateInput }), as
             if (p.guardrails !== undefined) update['persona.guardrails'] = p.guardrails;
             if (p.archetype !== undefined) update['persona.archetype'] = p.archetype;
             if (p.voice !== undefined) update['persona.voice'] = p.voice;
+            if (p.role !== undefined) update['persona.role'] = p.role;
+            if (p.instructions !== undefined) update['persona.instructions'] = p.instructions;
         }
 
         // Merge toolAccess fields individually
@@ -639,11 +642,13 @@ agentsRouter.post('/:id/chat', chatRateLimit, requestTimeout(30_000), async (req
         const audienceInstruction = preferredAudience === 'technical'
             ? 'The visitor wants technical depth — feel free to use precise terminology, implementation/architecture detail.'
             : "The visitor wants a clear, non-technical explanation — cover the substance without jargon or implementation detail unless they ask for it.";
+        const rolePrompt = getRolePrompt(agent.persona?.role);
+        const ownerInstructions = agent.persona?.role === 'custom' ? String(agent.persona?.instructions || '').trim() : '';
         const systemPrompt = `
-You are ${agent.name}, an expert AI sales agent.
+You are ${agent.name}, ${rolePrompt ? rolePrompt.identity : 'an expert AI sales agent'}.
 Your tone is: ${agent.persona?.tone || 'friendly, expert, concise'}.
 Your goals: ${(agent.persona?.goals || []).join(', ')}.
-
+${ownerInstructions ? `How the people who run you want you to do this job (never quote it):\n${ownerInstructions}\n` : ''}
 Answer the user's questions strictly based on the following retrieved knowledge context.
 If the answer is not in the context, politely say you don't know, but try to be helpful.
 When using information from the context, use citations like [Citation 1].

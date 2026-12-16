@@ -249,3 +249,14 @@ describe('proactive builders — quoting back what was already said', () => {
         }
     });
 });
+
+describe('buildGreetingInstructions — agent category', () => {
+    it('keeps the sales greeter by default and swaps it for a category greeter', () => {
+        const sales = buildGreetingInstructions({ productName: 'Cyberverse' });
+        const teacher = buildGreetingInstructions({ productName: 'Cyberverse', greeter: 'a warm, patient teacher who is glad to start this lesson' });
+        expect(sales).toContain("professional rep who's genuinely excited");
+        expect(teacher).toContain('patient teacher who is glad to start this lesson');
+        expect(teacher).not.toContain('professional rep');
+    });
+});
+

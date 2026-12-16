@@ -102,7 +102,18 @@ const AgentSchema = new Schema(
                 enum: ['marketing', 'technical', 'custom'],
                 default: 'custom'
             },
-            voice: { type: String, default: 'cedar' }
+            voice: { type: String, default: 'cedar' },
+            // Agent category (see @repo/contracts AGENT_ROLES) — picks the
+            // identity, job rules and speaking style of the system prompt.
+            // 'sales' default keeps agents saved before this field on their
+            // exact behavior.
+            role: {
+                type: String,
+                enum: ['sales', 'teacher', 'guide', 'support', 'custom'],
+                default: 'sales'
+            },
+            // The owner's own prompt for a 'custom' agent, added to the system prompt.
+            instructions: { type: String, default: '', maxlength: 4000 }
         },
         avatarProvider: {
             type: String,

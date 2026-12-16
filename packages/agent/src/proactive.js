@@ -281,10 +281,14 @@ export function buildSurveyAcknowledgementInstructions(answer, languageDisplay =
  * pause after this turn (idleMs≈0, see agent.js), so it must not end on a
  * question it will never hear answered.
  *
- * @param {{ productName?: string, productDescription?: string, languageDisplay?: string }} [ctx]
+ * `greeter` (optional) replaces "a warm, professional rep who's genuinely
+ * excited to show this product off" for non-sales agent categories — see
+ * agent-roles.js `greeter`.
+ *
+ * @param {{ productName?: string, productDescription?: string, languageDisplay?: string, greeter?: string }} [ctx]
  * @returns {string}
  */
-export function buildGreetingInstructions({ productName, productDescription, languageDisplay } = {}) {
+export function buildGreetingInstructions({ productName, productDescription, languageDisplay, greeter } = {}) {
     // A literal "an AI assistant that shows people around X" template turned
     // out to be exactly what the model repeats back almost word-for-word —
     // live sessions showed the same stiff, job-title-reading construction
@@ -302,7 +306,7 @@ export function buildGreetingInstructions({ productName, productDescription, lan
         ? `"Merhaba, ben ${productName || 'ürün'} içinde gezdiren bir yapay zeka asistanıyım"`
         : `"Hello, I am an AI assistant that shows people around ${productName || 'the product'}"`;
     const place = productName
-        ? `In the same breath, place them in ${productName}${productDescription ? ` (${productDescription})` : ''} by name, because they arrived from a link with no context yet — the way a warm, professional rep who's genuinely excited to show this product off would, not by reciting a job title. Never use a stiff "I am an AI assistant that shows people around X" construction (avoid, exactly this shape: ${badExample}) — aim for the confident, welcoming energy of something like ${goodExample}. You may still be honest about being an AI guide somewhere natural in the call if it comes up, but the opening line itself should read as a warm welcome, not a role announcement. Do not give yourself a human name.`
+        ? `In the same breath, place them in ${productName}${productDescription ? ` (${productDescription})` : ''} by name, because they arrived from a link with no context yet — the way ${greeter || "a warm, professional rep who's genuinely excited to show this product off"} would, not by reciting a job title. Never use a stiff "I am an AI assistant that shows people around X" construction (avoid, exactly this shape: ${badExample}) — aim for the confident, welcoming energy of something like ${goodExample}. You may still be honest about being an AI guide somewhere natural in the call if it comes up, but the opening line itself should read as a warm welcome, not a role announcement. Do not give yourself a human name.`
         : 'Do not announce your job title, do not read out a list of what you can help with, and do not sound like a script.';
     return [
         `Open the conversation: one short, warm line — start with an actual greeting word${languageDisplay ? ` in ${languageDisplay}` : ' in the language you are speaking'}.`,

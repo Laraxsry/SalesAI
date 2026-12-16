@@ -686,6 +686,14 @@ describe('buildTools', () => {
             expect(toolNames(withoutPlaybook)).toContain('expect_response');
             expect(toolNames(withPlaybook)).toContain('expect_response');
         });
+
+        it('allows a check question only for categories that ask one (teacher/support)', () => {
+            const sales = findTool(buildTools({ productId: 'p1' }), 'expect_response');
+            const teacher = findTool(buildTools({ productId: 'p1', checkQuestions: true }), 'expect_response');
+            expect(sales.description).toContain('nowhere else');
+            expect(teacher.description).toContain('check question');
+            expect(teacher.description).toContain('never to ask the visitor what to do next');
+        });
     });
 
     describe('flag_followup_needed', () => {

@@ -1,5 +1,6 @@
 import { getLLM } from './llm/index.js';
 import { languageName } from '@repo/utils';
+import { getAgentRoleContext } from './agent-role-context.js';
 
 /**
  * Pre-call adaptive survey (Görev #7). Before a 1-on-1 demo starts, the visitor
@@ -34,6 +35,7 @@ function answersBlock(answers) {
  * @param {Array<{q:string,a:string}>} input.answers
  * @param {boolean} input.canShowScreen
  * @param {string} [input.language]
+ * @param {string} [input.role]   agent category (persona.role); non-sales roles get their own wording
  * @returns {Promise<{done:false,question:{text:string,options:string[],allowFreeText:boolean}}|{done:true,intent:object}>}
  */
 export async function nextSurveyQuestion({
@@ -42,8 +44,11 @@ export async function nextSurveyQuestion({
     siteMap = [],
     answers = [],
     canShowScreen = false,
-    language = 'the visitor\'s language'
+    language = 'the visitor\'s language',
+    role
 }) {
+    // null for sales: the original pre-demo wording below is kept verbatim.
+    const roleCtx = getAgentRoleContext(role);
     // Hard stop — the loop never exceeds MAX_Q regardless of the model.
     const forceDone = answers.length >= MAX_Q;
     // Raw ISO codes ("tr") are a weak signal for a text-completion model —
@@ -53,9 +58,11 @@ export async function nextSurveyQuestion({
     const languageDisplay = languageName(language);
 
     const llm = getLLM(undefined, { timeoutMs: 25_000 });
-    const sys = `You run a SHORT pre-demo intake for "${product.name}"${
+    const sys = `You run a SHORT ${roleCtx ? `pre-${roleCtx.session}` : 'pre-demo'} intake for "${product.name}"${
         product.description ? ` (${clip(product.description, 300)})` : ''
-    }. Goal: in at most ${MAX_Q} questions — ideally 3-4 — find out what THIS visitor actually wants from the demo, so the agent can go straight to it.
+    }. Goal: in at most ${MAX_Q} questions — ideally 3-4 — find out ${
+        roleCtx ? `${roleCtx.intake}, so the ${roleCtx.agent}` : 'what THIS visitor actually wants from the demo, so the agent'
+    } can go straight to it.
 
 Rules:
 - One question at a time. The FIRST question must name something concrete about THIS product — one of its themes below, or what it does — not a generic opener like "what are you hoping to get out of this?" that could apply to any product. Still broad enough to not presuppose their use case (e.g. "Are you looking at ${product.name} mainly for [theme A] or [theme B]?" using real themes from below).
@@ -105,6 +112,7 @@ Respond ONLY with valid JSON, no markdown:
  * @param {object} input.intent
  * @param {boolean} input.canShowScreen
  * @param {string} [input.language]
+ * @param {string} [input.role]   agent category (persona.role); non-sales roles get their own wording
  * @returns {Promise<{screenMode:string,steps:Array<{url?:string,coverage:string,narration:string}>}|null>}
  */
 export async function buildTourPlan({
@@ -113,8 +121,10 @@ export async function buildTourPlan({
     siteMap = [],
     intent = {},
     canShowScreen = false,
-    language = 'the visitor\'s language'
+    language = 'the visitor\'s language',
+    role
 }) {
+    const roleCtx = getAgentRoleContext(role);
     const llm = getLLM(undefined, { timeoutMs: 45_000 });
     const languageDisplay = languageName(language);
     const themeLines = topics
@@ -128,7 +138,7 @@ export async function buildTourPlan({
               .join('\n')
         : '';
 
-    const sys = `You build the plan a live AI sales agent will follow for ONE visitor of "${product.name}", based on what they told you they want. Output an ordered list of 3-6 steps.
+    const sys = `You build the plan a live ${roleCtx ? roleCtx.agent : 'AI sales agent'} will follow for ONE ${roleCtx ? roleCtx.visitor : 'visitor'} of "${product.name}", based on what they told you they want. Output an ordered list of 3-6 steps.
 
 Each step:
 - "coverage": what this step is about (a few words, for the agent's own reference).

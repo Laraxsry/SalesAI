@@ -1,5 +1,5 @@
 import { Session, Message, SessionSummary, Agent, Product } from '@repo/database';
-import { getLLM } from '@repo/ai';
+import { getLLM, getAgentRoleContext } from '@repo/ai';
 import { publishEvent } from '@repo/realtime';
 import { Logger } from '@repo/logger';
 import { extractLead } from './extract-lead.js';
@@ -52,20 +52,25 @@ export async function analyzeSession({ sessionId }) {
     // ── 4. LLM'e analiz yaptır ─────────────────────────────────────────────────
     const llm = getLLM();
 
-    const systemPrompt = `You are an expert sales conversation analyst.
-Analyze the following customer-agent conversation transcript and respond ONLY with valid JSON (no markdown, no explanation).
+    // Satış dışı kategoriler (öğretmen, rehber, destek…) kendi analiz diliyle
+    // değerlendirilir; satış agent'ları için prompt birebir eskisi gibi kalır.
+    const agent = await Agent.findById(session.agentId).lean();
+    const roleCtx = getAgentRoleContext(agent?.persona?.role);
+
+    const systemPrompt = `${roleCtx ? roleCtx.analyst : 'You are an expert sales conversation analyst.'}
+Analyze the following ${roleCtx ? `${roleCtx.visitor}-agent` : 'customer-agent'} conversation transcript and respond ONLY with valid JSON (no markdown, no explanation).
 
 The JSON must follow this exact schema:
 {
   "tldr": "string — 1-2 sentence TL;DR of the conversation",
   "topics": ["string array — main topics discussed"],
-  "objections": ["string array — objections or concerns raised by the visitor"],
+  "objections": ["string array — ${roleCtx ? roleCtx.concerns : 'objections or concerns raised by the visitor'}"],
   "unanswered": ["string array — questions the agent could not answer from its knowledge base"],
   "sentiment": {
     "overall": "positive | neutral | negative",
     "perTurn": [{"turn": number, "role": "user|assistant", "sentiment": "positive|neutral|negative"}]
   },
-  "nextStep": "string — recommended next action for the sales team"
+  "nextStep": "string — ${roleCtx ? roleCtx.nextStep : 'recommended next action for the sales team'}"
 }`;
 
     let analysis;
@@ -133,7 +138,6 @@ The JSON must follow this exact schema:
 
     // ── 8. Lead extraction ─────────────────────────────────────────────────────
     try {
-        const agent = await Agent.findById(session.agentId).lean();
         if (agent) {
             const product = await Product.findById(agent.productId).lean();
             const workspaceId = product?.workspaceId;

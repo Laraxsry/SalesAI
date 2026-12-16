@@ -7,3 +7,4 @@ export { describeProcedure, describeUiElements } from './describe-ui.js';
 export { FIXED_TOPICS, classifyPageTopics, dedupeProposedTopics, composeTopicDocument } from './site-topics.js';
 export { nextSurveyQuestion, buildTourPlan } from './pre-call-survey.js';
 export { generatePlaybookDraft, compileGeneratedPlaybook } from './playbook-generator.js';
+export { AGENT_ROLE_CONTEXT, getAgentRoleContext } from './agent-role-context.js';

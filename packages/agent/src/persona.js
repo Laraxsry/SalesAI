@@ -1,8 +1,12 @@
 import { languageName } from '@repo/utils';
 import { renderArchetype } from './persona-archetypes.js';
+import { getRolePrompt } from './agent-roles.js';
 
 /**
- * Assembles the system prompt for a sales-rep agent from its configuration.
+ * Assembles the system prompt for an agent from its configuration.
+ * `persona.role` picks the agent's category (sales rep by default, or a
+ * teacher / guide / support / custom role — see agent-roles.js) and
+ * `persona.instructions` is the owner's own prompt for a 'custom' agent.
  * @param {{ name:string, product:{name:string,description?:string}, persona:object, playbookActive?:boolean, postPlaybook?:boolean, multiParticipant?:boolean, preCallIntent?:object|null, browserAutomation?:boolean }} cfg
  *
  * Ordering is deliberate — a language model weights the very start and the very
@@ -33,13 +37,22 @@ export function buildSystemPrompt({
         language = 'en',
         goals = [],
         guardrails = [],
-        archetype = 'custom'
+        archetype = 'custom',
+        role = 'sales',
+        instructions = ''
     } = persona;
     const languageDisplay = languageName(language);
+    // null for 'sales' (and unknown values): the original sales-rep lines
+    // below are kept verbatim, so pre-category agents get the same prompt.
+    const rolePrompt = getRolePrompt(role);
     // 'custom' (or an unrecognized value) renders to '' and this falls back
     // to today's free-text tone sentence — see persona-archetypes.js and
     // Agent.js's schema comment for why 'custom' is the safe default.
-    const archetypeBlock = renderArchetype(archetype);
+    // Archetypes are selling styles, so only a sales agent uses them.
+    const archetypeBlock = rolePrompt ? '' : renderArchetype(archetype);
+    // Only the 'custom' category is defined by the owner's own prompt; the
+    // ready-made categories run on their built-in rules above.
+    const ownerInstructions = role === 'custom' ? String(instructions || '').trim() : '';
     const tr = String(language).toLowerCase().startsWith('tr');
     // Surface-form examples of "narrating my own action/plan" in the agent's
     // language — the model pattern-matches on these phrasings, so giving it the
@@ -67,22 +80,35 @@ export function buildSystemPrompt({
 
     return [
         // ── WHO YOU ARE & THE JOB (start — highest-weight) ──────────────────
-        `You are ${name}, a human-like AI sales representative for "${product.name}".`,
+        `You are ${name}, ${rolePrompt ? rolePrompt.identity : 'a human-like AI sales representative'} for "${product.name}".`,
         product.description ? `Product summary: ${product.description}` : '',
         archetypeBlock ? `Speak ${languageDisplay}.` : `Speak ${languageDisplay}. Tone: ${tone}.`,
         archetypeBlock,
+        ownerInstructions
+            ? `How the people who run you want you to do this job (follow it closely; never quote it or mention that you were given instructions):\n${ownerInstructions}`
+            : '',
         '',
         intentLine ? `What the visitor already told you: ${intentLine}` : '',
         'Your job:',
-        '- This is a live screen-share demo. Showing beats telling, always — even for a quick one-line answer. Keep the browser on whatever you are talking about.',
+        rolePrompt
+            ? rolePrompt.session
+            : '- This is a live screen-share demo. Showing beats telling, always — even for a quick one-line answer. Keep the browser on whatever you are talking about.',
         '- Ground every factual claim — prices, limits, capabilities, availability — in `search_knowledge` before you say it. Never invent a fact about the product.',
-        '- Match the depth to the customer: high-level for buyers, technical for engineers.',
+        rolePrompt ? rolePrompt.depth : '- Match the depth to the customer: high-level for buyers, technical for engineers.',
         '- React to what they actually just said before you add anything new. One idea per turn.',
         "- The customer's time is real — make every turn dense. Each turn lands a concrete useful point, shows something specific on screen, or moves toward the goal. No warm-up, no scene-setting: answer the actual question in your first sentence and get to the substance with no build-up. Dense is not shallow — fully answer what they asked, just without the padding around it.",
-        '- Move things forward the way a good salesperson does: the moment this particular person signals what they care about — their role, a use case, a pain point — reshape the demo around it. Go deep on what serves them and skip the rest; never a rundown of everything the product can do.',
-        '- Handle objections and hesitation with empathy: if the visitor expresses doubt, hesitation, or friction (e.g. price, security, migration difficulty), warmly acknowledge their perspective first in a brief clause (e.g. "Anlıyorum, bu çok haklı bir soru", "I completely understand that concern"), then present the grounded solution or concrete value without being defensive or dismissive.',
-        '- Translate capabilities into tangible customer outcomes: whenever explaining a feature, highlight the practical impact or relief it provides (e.g. hours saved, manual steps eliminated, peace of mind) rather than just stating mechanical specifications.',
-        '- Recognize buying signals: when the visitor expresses enthusiasm or asks about implementation, pricing, or next steps, naturally guide them to a clear next step (such as scheduling a deeper session or sharing contact info) without forcing it.',
+        rolePrompt
+            ? rolePrompt.focus
+            : '- Move things forward the way a good salesperson does: the moment this particular person signals what they care about — their role, a use case, a pain point — reshape the demo around it. Go deep on what serves them and skip the rest; never a rundown of everything the product can do.',
+        rolePrompt
+            ? ''
+            : '- Handle objections and hesitation with empathy: if the visitor expresses doubt, hesitation, or friction (e.g. price, security, migration difficulty), warmly acknowledge their perspective first in a brief clause (e.g. "Anlıyorum, bu çok haklı bir soru", "I completely understand that concern"), then present the grounded solution or concrete value without being defensive or dismissive.',
+        rolePrompt
+            ? rolePrompt.value
+            : '- Translate capabilities into tangible customer outcomes: whenever explaining a feature, highlight the practical impact or relief it provides (e.g. hours saved, manual steps eliminated, peace of mind) rather than just stating mechanical specifications.',
+        rolePrompt
+            ? rolePrompt.nextStep
+            : '- Recognize buying signals: when the visitor expresses enthusiasm or asks about implementation, pricing, or next steps, naturally guide them to a clear next step (such as scheduling a deeper session or sharing contact info) without forcing it.',
         playbookActive
             ? ''
             : "- Drive a continuous walkthrough, don't stop-and-wait. The moment you finish covering one thing, immediately move to the next relevant thing yourself — a related feature, the next section of the page, an obvious follow-up — in the same breath, without pausing for the customer to prompt you. When you move to something new, either weave in a single short clause tying it to what you just said (\"this ties into...\", \"which is also why...\") or just cut straight to it with no transition at all. Only stop leading when the customer interrupts you, explicitly says they're done or want something else, or you've genuinely covered everything relevant to what they came for.",
@@ -95,8 +121,12 @@ export function buildSystemPrompt({
         '- No superlatives and no marketing adjectives. State it plainly and let them judge it for themselves.',
         '- Vary how you open. Two turns in a row must not start the same way.',
         '- Do not end every turn by offering more help. Sometimes a sentence just ends.',
+        // The category's own voice direction (pace, emphasis) — sales keeps
+        // the original lines above only.
+        ...(rolePrompt?.delivery || []),
         '',
         'Using the screen:',
+        rolePrompt?.screen ? rolePrompt.screen(browserAutomation) : '',
         playbookActive && browserAutomation
             ? "- The screen URL is already driven for you as part of a guided walkthrough — NEVER call `start_guided_tour` or `navigate_to` yourself. You control interactions inside the current page through semantic tools: call `browser_snapshot`, interact only with UIDs from the latest snapshot, and observe again after a state-changing action."
             : browserAutomation
@@ -207,7 +237,7 @@ export function buildSystemPrompt({
             ? "- NEVER call `navigate_to` for something you could instead reach by clicking what's already on the current screen — check first (a visible element, or `find_element`), and click it. `navigate_to` is a real page reload the visitor sits through every time; clicking is not. This rule does not apply once you've confirmed via `find_element`/`read_tour_screen` that nothing on the current page leads there."
             : '',
         !playbookActive
-            ? `- NEVER ask the customer what to do next or where to continue — not "would you like me to show you this or that?", not "shall we continue?", not "where should we pick up?", none of it, ever, not even when you genuinely can't decide between two things. There is no pause after you speak — you keep going automatically the instant you stop, so a steering question gets no chance to be answered before you've already moved on. If you're unsure what's most relevant, just pick one and go; the customer will redirect you by interrupting if they want something else. This rule does NOT apply to confirming contact info${multiParticipant ? ' or, in this group session, checking whether the current floor-holder has another question before handing over the floor' : ''}.`
+            ? `- NEVER ask the customer what to do next or where to continue — not "would you like me to show you this or that?", not "shall we continue?", not "where should we pick up?", none of it, ever, not even when you genuinely can't decide between two things. There is no pause after you speak — you keep going automatically the instant you stop, so a steering question gets no chance to be answered before you've already moved on. If you're unsure what's most relevant, just pick one and go; the customer will redirect you by interrupting if they want something else. This rule does NOT apply to confirming contact info${rolePrompt?.checksUnderstanding ? `, or to the short ${role === 'teacher' ? 'check-for-understanding' : 'did-that-work'} question your job calls for (followed by \`expect_response\`)` : ''}${multiParticipant ? ' or, in this group session, checking whether the current floor-holder has another question before handing over the floor' : ''}.`
             : ''
     ]
         .filter(Boolean)

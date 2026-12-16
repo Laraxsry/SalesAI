@@ -117,7 +117,8 @@ prejoinRouter.post(
                 siteMap: ctx.siteMap,
                 answers,
                 canShowScreen: ctx.canShowScreen,
-                language: ctx.language
+                language: ctx.language,
+                role: r.agent.persona?.role
             });
             // Couldn't even produce the first question — the LLM is unavailable
             // (rate/spend limit). Tell the client to skip the survey outright
@@ -162,7 +163,8 @@ prejoinRouter.post(
                 siteMap: ctx.siteMap,
                 answers: [...answers, { q: '__finalize__', a: 'done' }], // nudge to done+intent
                 canShowScreen: ctx.canShowScreen,
-                language: ctx.language
+                language: ctx.language,
+                role: r.agent.persona?.role
             }).then((x) => (x.done ? x : { intent: { summary: '' } }));
 
             const rawPlan = await buildTourPlan({
@@ -171,7 +173,8 @@ prejoinRouter.post(
                 siteMap: ctx.siteMap,
                 intent,
                 canShowScreen: ctx.canShowScreen,
-                language: ctx.language
+                language: ctx.language,
+                role: r.agent.persona?.role
             });
             const plan = sanitizeGeneratedPlan(rawPlan, {
                 siteMapUrls: ctx.siteMap.map((p) => p.url),

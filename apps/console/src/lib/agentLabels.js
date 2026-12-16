@@ -1,3 +1,14 @@
+import { Briefcase, GraduationCap, Compass, LifeBuoy, Sparkles } from 'lucide-react';
+
+/** Console-side icon for each agent category (labels/defaults live in @repo/contracts AGENT_ROLES). */
+export const ROLE_ICONS = {
+    sales: Briefcase,
+    teacher: GraduationCap,
+    guide: Compass,
+    support: LifeBuoy,
+    custom: Sparkles
+};
+
 /** Plain-language names for an agent's avatar provider. */
 export const AVATAR_LABEL = {
     'voice-only': 'Sadece sesli',

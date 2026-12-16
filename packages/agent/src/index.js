@@ -1,4 +1,5 @@
 export { buildSystemPrompt } from './persona.js';
+export { AGENT_ROLE_PROMPTS, getRolePrompt } from './agent-roles.js';
 export { buildTools, createProductKnowledgeResolver } from './tools.js';
 export {
     createKnowledgeResolutionIntent,

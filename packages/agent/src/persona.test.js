@@ -433,3 +433,73 @@ describe('buildSystemPrompt — post-playbook continuity', () => {
         expect(buildSystemPrompt(baseCfg)).not.toContain('assigned presentation is complete');
     });
 });
+
+describe('buildSystemPrompt — agent category (persona.role)', () => {
+    // Regression guard: agents saved before categories existed have no
+    // `role` and must keep the exact sales-rep prompt.
+    it('omitted role is the same prompt as an explicit sales role', () => {
+        const legacy = buildSystemPrompt({ ...baseCfg, persona: { archetype: 'marketing' } });
+        const sales = buildSystemPrompt({ ...baseCfg, persona: { archetype: 'marketing', role: 'sales' } });
+        expect(legacy).toBe(sales);
+        expect(legacy).toContain('AI sales representative');
+    });
+
+    it('a non-sales role swaps the identity and the sales-only job rules for its own', () => {
+        const prompt = buildSystemPrompt({ ...baseCfg, persona: { role: 'teacher', archetype: 'marketing' } });
+        expect(prompt).toContain('You are Aylin, a patient, human-like AI teacher for "Cyberverse".');
+        expect(prompt).toContain('live screen-share lesson');
+        expect(prompt).not.toContain('sales representative');
+        expect(prompt).not.toContain('buying signals');
+        // Archetypes are selling styles — a teacher never gets one.
+        expect(prompt).not.toContain('Character:');
+    });
+
+    it("adds a custom agent's owner instructions without naming them as instructions to the visitor", () => {
+        const prompt = buildSystemPrompt({ ...baseCfg, persona: { role: 'custom', instructions: '  Always start from the home page.  ' } });
+        expect(prompt).toContain('Always start from the home page.');
+        expect(prompt).toContain('never quote it or mention that you were given instructions');
+    });
+
+    it('ignores stored instructions on the ready-made categories', () => {
+        for (const role of ['sales', 'teacher', 'guide', 'support']) {
+            const prompt = buildSystemPrompt({ ...baseCfg, persona: { role, instructions: 'Hidden leftover text.' } });
+            expect(prompt).not.toContain('Hidden leftover text.');
+        }
+    });
+
+    it('empty instructions add nothing', () => {
+        expect(buildSystemPrompt({ ...baseCfg, persona: { instructions: '   ' } })).toBe(buildSystemPrompt(baseCfg));
+    });
+
+    it('an unrecognized role falls back to the sales prompt rather than throwing', () => {
+        expect(buildSystemPrompt({ ...baseCfg, persona: { role: 'not-a-real-one' } })).toBe(buildSystemPrompt(baseCfg));
+    });
+});
+
+describe('buildSystemPrompt — category voice and screen use', () => {
+    it('a teacher speaks slower, stresses the key idea and may wait for a check answer', () => {
+        const prompt = buildSystemPrompt({ ...baseCfg, persona: { role: 'teacher' } });
+        expect(prompt).toContain('Speak a little slower and clearer');
+        expect(prompt).toContain('spoken emphasis on the one key term');
+        expect(prompt).toContain('check-for-understanding');
+        expect(prompt).toContain('`expect_response`');
+    });
+
+    it('a guide points at where things are with the tools of the active browser backend', () => {
+        const playwright = buildSystemPrompt({ ...baseCfg, persona: { role: 'guide' } });
+        const chrome = buildSystemPrompt({ ...baseCfg, persona: { role: 'guide' }, browserAutomation: true });
+        expect(playwright).toContain('`highlight` it on screen first');
+        expect(chrome).toContain('`browser_arrow` for a menu item');
+        expect(playwright).toContain('No sales pressure');
+        // A guide never gets a check-question exception.
+        expect(playwright).not.toContain('check-for-understanding');
+    });
+
+    it('a sales agent gets none of the category voice lines', () => {
+        const prompt = buildSystemPrompt(baseCfg);
+        expect(prompt).not.toContain('Speak a little slower');
+        expect(prompt).not.toContain('directional sentences');
+        expect(prompt).not.toContain('did-that-work');
+    });
+});
+

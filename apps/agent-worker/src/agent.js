@@ -32,7 +32,8 @@ import {
     buildRosterNote,
     buildTurnResponseInstruction,
     resolveSpeaker,
-    planToPlaybookNodes
+    planToPlaybookNodes,
+    getRolePrompt
 } from '@repo/agent';
 import { startAvatarWithFallback } from '@repo/avatar';
 import { roomService } from '@repo/livekit';
@@ -44,7 +45,7 @@ import {
     findProcedureTarget,
     resolveSnapshotTarget
 } from '@repo/screen';
-import { compileLegacyPlaybook, normalizePlaybook } from '@repo/contracts';
+import { compileLegacyPlaybook, normalizePlaybook, findAgentRole } from '@repo/contracts';
 import { getLLM } from '@repo/ai';
 import { loadProcedure } from '@repo/rag';
 import { getLogger, runWithContext } from '@repo/logger';
@@ -1728,6 +1729,7 @@ async function runSession(ctx) {
                     : null,
                 playbookActive: playbookMode,
                 multiParticipant: isMultiParty,
+                checkQuestions: Boolean(getRolePrompt(agentDoc.persona?.role)?.checksUnderstanding),
                 // Group session: hand the floor to the next raised hand.
                 nextParticipant: advanceToNextParticipant,
                 flagFollowup,
@@ -1790,10 +1792,16 @@ async function runSession(ctx) {
     // reasoning_effort/function-tools restriction that a chained
     // chat-completions LLM call would hit.
     const transcriptionLanguage = (agentDoc.persona?.language || 'en').slice(0, 2).toLowerCase();
+    const agentSpeechSpeed = findAgentRole(agentDoc.persona?.role).speechSpeed;
     const agentSession = new voice.AgentSession({
         llm: new openai.realtime.RealtimeModel({
             model: process.env.OPENAI_REALTIME_MODEL || 'gpt-realtime-2',
             voice: agentDoc.persona?.voice || process.env.OPENAI_REALTIME_VOICE || 'cedar',
+            // The agent's category sets how fast it talks (a teacher a little
+            // slower so each step sinks in — see AGENT_ROLES). 1 is the API
+            // default, so it is left unset there and a sales agent's session
+            // config stays exactly what it was.
+            ...(agentSpeechSpeed !== 1 ? { speed: agentSpeechSpeed } : {}),
             // Without an explicit `language`, the transcription model
             // (visitor speech -> text, separate from the realtime voice
             // itself) has to auto-detect it turn by turn — observed live as
@@ -2960,7 +2968,8 @@ async function runSession(ctx) {
                         instructions: buildGreetingInstructions({
                             productName: product.name,
                             productDescription: product.description,
-                            languageDisplay
+                            languageDisplay,
+                            greeter: getRolePrompt(agentDoc.persona?.role)?.greeter
                         }),
                         toolChoice: 'none'
                     });

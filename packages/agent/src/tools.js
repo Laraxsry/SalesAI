@@ -257,10 +257,12 @@ export function buildTools({
     surveyFieldKeys = [],
     uiGuide = false,
     procedureLoader = null,
-    // True for agent categories whose job includes a short check question
-    // (teacher: "did that make sense", support: "did that work") — see
-    // agent-roles.js `checksUnderstanding`. Widens `expect_response` to them.
-    checkQuestions = false
+    // False for the agent categories that take turns with the visitor (every
+    // non-sales one, see agent-roles.js). They get neither `expect_response`
+    // nor `advance_step`: both only do bookkeeping, and the SDK answers any
+    // tool call with another turn, which then repeats the last sentence. The
+    // worker works out the same two things on its own.
+    progressTools = true
 }) {
     const resolver = knowledgeResolver ?? createProductKnowledgeResolver();
 
@@ -494,9 +496,8 @@ export function buildTools({
         },
         {
             name: 'expect_response',
-            description: checkQuestions
-                ? "Call this the moment you ask the visitor something that genuinely needs a real answer — confirming a piece of contact info, or the short check question your job calls for (did they understand / did that step work). It gives them a real few seconds to actually respond instead of you continuing on your own almost immediately, which is what normally happens after you finish speaking. Do not call this for anything else — never to ask the visitor what to do next."
-                : "Call this the moment you ask the visitor something that genuinely needs a real answer (e.g. confirming a piece of contact info) — nowhere else. It gives them a real few seconds to actually respond instead of you continuing on your own almost immediately, which is what normally happens after you finish speaking. Do not call this for anything else — you are told never to ask the visitor what to do next in the first place, so this should be rare.",
+            description:
+                "Call this the moment you ask the visitor something that genuinely needs a real answer (e.g. confirming a piece of contact info) — nowhere else. It gives them a real few seconds to actually respond instead of you continuing on your own almost immediately, which is what normally happens after you finish speaking. Do not call this for anything else — you are told never to ask the visitor what to do next in the first place, so this should be rare.",
             parameters: { type: 'object', properties: {} },
             handler: async () => expectResponse?.() ?? { ok: false }
         },
@@ -753,7 +754,12 @@ export function buildTools({
         });
     }
 
-    if (playbookActive) {
+    if (!progressTools) {
+        const index = tools.findIndex((entry) => entry.name === 'expect_response');
+        if (index >= 0) tools.splice(index, 1);
+    }
+
+    if (playbookActive && progressTools) {
         tools.push({
             name: 'advance_step',
             description:

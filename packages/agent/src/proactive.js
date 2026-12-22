@@ -138,6 +138,57 @@ export function buildIdleNudgeInstructions({ consecutive = 1, lastUtterance, lan
 }
 
 /**
+ * A self-driven turn for a non-sales category: the visitor stayed quiet after
+ * a statement, so the agent takes its job one step further. The worker decides
+ * when, and stops after `pacing.maxCarryOns` (agent-roles.js).
+ *
+ * @param {{ carryOn: string, recentUtterances?: string[], languageDisplay?: string }} ctx
+ * @returns {string}
+ */
+export function buildCarryOnInstructions({ carryOn, recentUtterances = [], languageDisplay }) {
+    const heard = recentUtterances.map((text) => String(text || '').trim()).filter(Boolean);
+    return [
+        'The visitor is listening quietly. Continue on your own, in one or two short sentences.',
+        carryOn,
+        heard.length
+            ? `The visitor has already heard all of this, so none of it may come back in any form: ${heard.map((text) => `"${text}"`).join(' ')}`
+            : null,
+        'Bring one new fact or place. Do not summarize, do not react to anything, do not ask whether to continue, and do not mention the silence.',
+        languageLine(languageDisplay)
+    ]
+        .filter(Boolean)
+        .join(' ');
+}
+
+/**
+ * The one line a non-sales category says when the visitor stays quiet for
+ * long. Given word for word: asked to "check in", the model repeats its last
+ * question instead.
+ *
+ * @param {{ afterQuestion?: boolean, languageDisplay?: string }} [ctx]
+ * @returns {string}
+ */
+export function buildWaitingLineInstructions({ afterQuestion = false, languageDisplay } = {}) {
+    const turkish = languageDisplay === 'Turkish';
+    const line = afterQuestion
+        ? turkish ? 'Acele etmeyin, hazır olduğunuzda sizi dinliyorum.' : "Take your time, I'm listening whenever you're ready."
+        : turkish ? 'Ben buradayım, istediğiniz zaman devam edebiliriz.' : "I'm right here, we can carry on whenever you like.";
+    return [
+        `Say exactly this one sentence${languageDisplay && !turkish ? `, translated into ${languageDisplay}` : ''}, and nothing before or after it: "${line}"`,
+        'Do not repeat, rephrase or answer your earlier question, and do not call any tools.'
+    ].join(' ');
+}
+
+/**
+ * Added to every playbook step of a non-sales category, so a step that was
+ * written (or cut short) with a question in it does not bring back one the
+ * visitor has already heard or answered.
+ */
+export function withRoleStepRules(instructions) {
+    return `${instructions}\nDo this the way your job calls for, and start speaking right away: what you need is already open. If you already asked the visitor something about this, or they already answered it, do not ask it again. At most one question, as your very last sentence.`;
+}
+
+/**
  * Turns one playbook step into the instruction the model actually receives.
  *
  * The `directive` is a marketer's private note ("Şirketi tanıt: kuruluş yılı,
@@ -283,12 +334,15 @@ export function buildSurveyAcknowledgementInstructions(answer, languageDisplay =
  *
  * `greeter` (optional) replaces "a warm, professional rep who's genuinely
  * excited to show this product off" for non-sales agent categories — see
- * agent-roles.js `greeter`.
+ * agent-roles.js `greeter`. `opening` (optional) replaces "say you will show
+ * them around now, do not ask": those categories open with one real question
+ * and wait for the answer. `knownIntent` says the visitor already told us what
+ * they want (pre-call survey), so that question is skipped.
  *
- * @param {{ productName?: string, productDescription?: string, languageDisplay?: string, greeter?: string }} [ctx]
+ * @param {{ productName?: string, productDescription?: string, languageDisplay?: string, greeter?: string, opening?: string, knownIntent?: boolean }} [ctx]
  * @returns {string}
  */
-export function buildGreetingInstructions({ productName, productDescription, languageDisplay, greeter } = {}) {
+export function buildGreetingInstructions({ productName, productDescription, languageDisplay, greeter, opening, knownIntent = false } = {}) {
     // A literal "an AI assistant that shows people around X" template turned
     // out to be exactly what the model repeats back almost word-for-word —
     // live sessions showed the same stiff, job-title-reading construction
@@ -300,8 +354,12 @@ export function buildGreetingInstructions({ productName, productDescription, lan
     // the same real-language-example approach for the same reason.
     const tr = languageDisplay === 'Turkish';
     const goodExample = tr
-        ? `"Merhaba, hoş geldiniz! ${productName || 'Ürünü'} sizinle hemen keşfetmeye başlayalım."`
-        : `"Hi there, welcome! Let's dive right into ${productName || 'the product'} and see what it can do for you."`;
+        ? opening
+            ? `"Merhaba, hoş geldiniz!${productName ? ` Burası ${productName}.` : ''}"`
+            : `"Merhaba, hoş geldiniz! ${productName || 'Ürünü'} sizinle hemen keşfetmeye başlayalım."`
+        : opening
+            ? `"Hi there, welcome to ${productName || 'our site'}!"`
+            : `"Hi there, welcome! Let's dive right into ${productName || 'the product'} and see what it can do for you."`;
     const badExample = tr
         ? `"Merhaba, ben ${productName || 'ürün'} içinde gezdiren bir yapay zeka asistanıyım"`
         : `"Hello, I am an AI assistant that shows people around ${productName || 'the product'}"`;
@@ -311,7 +369,11 @@ export function buildGreetingInstructions({ productName, productDescription, lan
     return [
         `Open the conversation: one short, warm line — start with an actual greeting word${languageDisplay ? ` in ${languageDisplay}` : ' in the language you are speaking'}.`,
         place,
-        'Then say you will show them around now — do not ask an open-ended question or wait for an answer.',
+        opening
+            ? knownIntent
+                ? 'They already told you what they want, so do not ask: name it in a few words and say you will start with it.'
+                : `${opening} Ask only that one question, end on it, and say nothing after it.`
+            : 'Then say you will show them around now — do not ask an open-ended question or wait for an answer.',
         'Do not call any tools.',
         languageLine(languageDisplay)
     ]

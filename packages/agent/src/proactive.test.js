@@ -3,7 +3,10 @@ import {
     buildSurveyAcknowledgementInstructions,
     buildIdleNudgeInstructions,
     wrapDirective,
-    buildGreetingInstructions
+    buildGreetingInstructions,
+    buildCarryOnInstructions,
+    buildWaitingLineInstructions,
+    withRoleStepRules
 } from './proactive.js';
 
 describe('buildSurveyAcknowledgementInstructions', () => {
@@ -258,5 +261,38 @@ describe('buildGreetingInstructions — agent category', () => {
         expect(teacher).toContain('patient teacher who is glad to start this lesson');
         expect(teacher).not.toContain('professional rep');
     });
+
+    it('opens a category call with its one question, and only when the need is not known yet', () => {
+        const opening = 'Then ask one short question: what is going wrong.';
+        const asks = buildGreetingInstructions({ productName: 'Cyberverse', opening });
+        const known = buildGreetingInstructions({ productName: 'Cyberverse', opening, knownIntent: true });
+        expect(asks).toContain(opening);
+        expect(asks).not.toContain('show them around now');
+        expect(known).not.toContain(opening);
+        expect(known).toContain('do not ask');
+        expect(buildGreetingInstructions({ productName: 'Cyberverse' })).toContain('show them around now');
+    });
 });
 
+describe('category turn-taking instructions', () => {
+    it('carries on with something new, quoting what was already heard', () => {
+        const text = buildCarryOnInstructions({ carryOn: 'Take the next step.', recentUtterances: ['Birinci.', ' ', 'İkinci.'], languageDisplay: 'Turkish' });
+        expect(text).toContain('Take the next step.');
+        expect(text).toContain('"Birinci." "İkinci."');
+        expect(text).toContain('Reply in Turkish');
+        expect(buildCarryOnInstructions({ carryOn: 'x' })).not.toContain('already heard');
+    });
+
+    it('gives the waiting line word for word instead of asking the model to check in', () => {
+        expect(buildWaitingLineInstructions({ afterQuestion: true, languageDisplay: 'Turkish' })).toContain('Acele etmeyin');
+        expect(buildWaitingLineInstructions({ languageDisplay: 'Turkish' })).toContain('Ben buradayım');
+        expect(buildWaitingLineInstructions({ languageDisplay: 'German' })).toContain('translated into German');
+        expect(buildWaitingLineInstructions()).toContain('Do not repeat');
+    });
+
+    it('keeps the playbook step and adds the no-repeat rule', () => {
+        const text = withRoleStepRules('Topic: KDV');
+        expect(text.startsWith('Topic: KDV\n')).toBe(true);
+        expect(text).toContain('do not ask it again');
+    });
+});

@@ -477,29 +477,61 @@ describe('buildSystemPrompt — agent category (persona.role)', () => {
 });
 
 describe('buildSystemPrompt — category voice and screen use', () => {
-    it('a teacher speaks slower, stresses the key idea and may wait for a check answer', () => {
+    it('a teacher speaks slower and stresses the key idea with the voice', () => {
         const prompt = buildSystemPrompt({ ...baseCfg, persona: { role: 'teacher' } });
         expect(prompt).toContain('Speak a little slower and clearer');
         expect(prompt).toContain('spoken emphasis on the one key term');
-        expect(prompt).toContain('check-for-understanding');
-        expect(prompt).toContain('`expect_response`');
+        expect(prompt).toContain('Check understanding about once per topic');
     });
 
     it('a guide points at where things are with the tools of the active browser backend', () => {
         const playwright = buildSystemPrompt({ ...baseCfg, persona: { role: 'guide' } });
         const chrome = buildSystemPrompt({ ...baseCfg, persona: { role: 'guide' }, browserAutomation: true });
-        expect(playwright).toContain('`highlight` it on screen first');
+        expect(playwright).toContain('`highlight` it on screen, then open it');
         expect(chrome).toContain('`browser_arrow` for a menu item');
         expect(playwright).toContain('No sales pressure');
-        // A guide never gets a check-question exception.
-        expect(playwright).not.toContain('check-for-understanding');
     });
 
     it('a sales agent gets none of the category voice lines', () => {
         const prompt = buildSystemPrompt(baseCfg);
         expect(prompt).not.toContain('Speak a little slower');
         expect(prompt).not.toContain('directional sentences');
-        expect(prompt).not.toContain('did-that-work');
     });
 });
 
+describe('buildSystemPrompt — categories take turns with the visitor', () => {
+    const roles = ['teacher', 'guide', 'support', 'custom'];
+    const modes = [
+        { playbookActive: false }, { playbookActive: true }, { playbookActive: false, postPlaybook: true },
+        { playbookActive: false, browserAutomation: true }, { playbookActive: true, multiParticipant: true }
+    ];
+
+    it('forbids repeating or self-answering a question, in every mode', () => {
+        for (const role of roles) for (const mode of modes) {
+            const prompt = buildSystemPrompt({ ...baseCfg, ...mode, persona: { role } });
+            expect(prompt).toContain('NEVER answer your own question');
+            expect(prompt).toContain('NEVER ask more than one question in a turn');
+            expect(prompt).toContain('NEVER say the same thing twice in one turn');
+        }
+    });
+
+    it('leaves out the never-wait sales rules and the tools these categories do not have', () => {
+        for (const role of roles) for (const mode of modes) {
+            const prompt = buildSystemPrompt({ ...baseCfg, ...mode, persona: { role } });
+            expect(prompt).not.toContain('Drive a continuous walkthrough');
+            expect(prompt).not.toContain('There is no pause after you speak');
+            expect(prompt).not.toContain('gently repeat the confirmation question');
+            expect(prompt).not.toContain('expect_response');
+            expect(prompt).not.toContain('advance_step');
+        }
+    });
+
+    it('keeps all of that for the sales agent', () => {
+        const prompt = buildSystemPrompt(baseCfg);
+        expect(prompt).toContain('Drive a continuous walkthrough');
+        expect(prompt).toContain('There is no pause after you speak');
+        expect(prompt).toContain('expect_response');
+        expect(prompt).not.toContain('NEVER answer your own question');
+        expect(buildSystemPrompt({ ...baseCfg, playbookActive: true })).toContain('advance_step');
+    });
+});

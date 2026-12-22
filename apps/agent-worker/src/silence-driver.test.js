@@ -351,3 +351,19 @@ describe('createSilenceDriver — disposal', () => {
         expect(onIdle).not.toHaveBeenCalled();
     });
 });
+
+describe('a window that depends on what was just said', () => {
+    it('reads idleMs again each time the timer is armed', () => {
+        let ms = 1000;
+        const { driver, onIdle } = quietDriver({ idleMs: () => ms });
+        vi.advanceTimersByTime(1000);
+        expect(onIdle).toHaveBeenCalledTimes(1);
+        ms = 5000;
+        driver.handleAgentState('speaking');
+        driver.handleAgentState('listening');
+        vi.advanceTimersByTime(4999);
+        expect(onIdle).toHaveBeenCalledTimes(1);
+        vi.advanceTimersByTime(1);
+        expect(onIdle).toHaveBeenCalledTimes(2);
+    });
+});

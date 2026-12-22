@@ -47,7 +47,9 @@
  * `session-cost-tracker.js`: the caller decides what an idle moment means.
  *
  * @param {object} opts
- * @param {number} opts.idleMs                       quiet window before firing
+ * @param {number|(() => number)} opts.idleMs        quiet window before firing;
+ *   a function is read each time a timer is armed, for a caller whose window
+ *   depends on what was just said
  * @param {(ctx: { consecutive: number }) => void} opts.onIdle
  * @param {number} [opts.maxConsecutive]             go dormant after this many
  *   unanswered fires, so an absent visitor is not monologued at forever
@@ -99,7 +101,7 @@ export function createSilenceDriver({ idleMs, onIdle, maxConsecutive = 3, isBusy
             return;
         }
         if (timer) return; // already counting down; don't restart the clock
-        const waitMs = nextIdleMsOverride ?? idleMs;
+        const waitMs = nextIdleMsOverride ?? (typeof idleMs === 'function' ? idleMs() : idleMs);
         nextIdleMsOverride = null;
         timer = setTimeout(() => {
             timer = null;

@@ -26,6 +26,9 @@ import {
     buildTools,
     createProductKnowledgeResolver,
     buildGreetingInstructions,
+    buildCarryOnInstructions,
+    buildWaitingLineInstructions,
+    withRoleStepRules,
     classifyStartIntent,
     shouldStartMeeting,
     buildWaitingRoomPrompt,
@@ -58,7 +61,9 @@ import { createRealtimeGate } from './realtime-gate.js';
 import { createSilenceDriver } from './silence-driver.js';
 import { createSessionTimeline, withToolCallTimeline, TIMELINE_EVENTS } from './session-timeline.js';
 import { createTourFrameObserver } from './tour-frame-observer.js';
-import { isDirectivelessAdvanceStepFollowup } from './followup-guard.js';
+import { isDirectivelessAdvanceStepFollowup, isFollowupAfterQuestion } from './followup-guard.js';
+import { createTurnTakingPolicy } from './turn-taking-policy.js';
+import { createSpeechTurns } from './speech-turn.js';
 import { createPlaybookCursor } from './playbook-cursor.js';
 import { createPlaybookRuntime } from './playbook-runtime.js';
 import { buildSurveyAnswerRecord, normalizeSurveyAnswer } from './survey-answer.js';
@@ -378,7 +383,18 @@ async function runSession(ctx) {
     let dynamicRouteAnswerMinSpeechSequence = 0;
     let speechSequence = 0;
     let customerAnswerSpeechFloor = 0;
-    const conversationIdlePolicy = createConversationIdlePolicy();
+    // Null for the sales agent, which keeps its own walkthrough behaviour
+    // everywhere below; every other category takes turns with the visitor
+    // (packages/agent/src/agent-roles.js, turn-taking-policy.js).
+    const rolePrompt = getRolePrompt(agentDoc.persona?.role);
+    const conversationIdlePolicy = rolePrompt
+        ? createTurnTakingPolicy({
+            ...rolePrompt.pacing,
+            // In a group the room sets the pace, not the agent.
+            ...(isMultiParty ? { maxCarryOns: 0 } : {})
+        })
+        : createConversationIdlePolicy();
+    const speechTurns = createSpeechTurns();
     let dynamicPlaybookSemanticsByNodeId = new Map();
 
     timeline.emit(TIMELINE_EVENTS.SESSION_START, {
@@ -1729,7 +1745,7 @@ async function runSession(ctx) {
                     : null,
                 playbookActive: playbookMode,
                 multiParticipant: isMultiParty,
-                checkQuestions: Boolean(getRolePrompt(agentDoc.persona?.role)?.checksUnderstanding),
+                progressTools: !rolePrompt,
                 // Group session: hand the floor to the next raised hand.
                 nextParticipant: advanceToNextParticipant,
                 flagFollowup,
@@ -2229,7 +2245,9 @@ async function runSession(ctx) {
                         .catch((err) => log.warn('survey hide publish failed', { nodeId: node.id, error: err.message }));
                 }
             },
-            speak: (instructions) => agentSession.generateReply({ instructions }),
+            speak: (instructions) => (rolePrompt
+                ? speechTurns.view(agentSession.generateReply({ instructions: withRoleStepRules(instructions) }))
+                : agentSession.generateReply({ instructions })),
             onNodeEvent: (node, phase, meta) => {
                 // What was actually on screen for this event — folded into the
                 // human-readable `text` (what the console transcript renders),
@@ -2322,6 +2340,7 @@ async function runSession(ctx) {
                 // of self-driven sales turns. Give the visitor room before
                 // the one permitted presence check.
                 silence.expectResponse(15000);
+                if (rolePrompt) conversationIdlePolicy.onPresentationCompleted();
                 // `silence`'s consecutive-fire counter is shared between
                 // playbook advance signals and post-playbook idle nudges
                 // (see silence-driver.js's isCapExempt note) — whatever count
@@ -2444,6 +2463,24 @@ async function runSession(ctx) {
         playbookRuntime.signal('followup_suppressed');
     });
 
+    // The same SDK follow-up after a turn that ended on a question — see
+    // isFollowupAfterQuestion. Suppressed the same way, but here there is
+    // nothing to redeliver: the agent is simply waiting for the answer. Only a
+    // completed reply takes the SDK out of 'thinking', so the speech counter
+    // below puts it back to 'listening' once everything has settled —
+    // otherwise the visitor would see the assistant "thinking" while it is
+    // really their turn, and the silence driver would never arm.
+    let settleToListening = false;
+    if (rolePrompt) {
+        agentSession.on(voice.AgentSessionEventTypes.SpeechCreated, (ev) => {
+            speechTurns.track(ev);
+            settleToListening = isFollowupAfterQuestion(ev);
+            if (!settleToListening) return;
+            ev.speechHandle.interrupt(true);
+            log.info('suppressed follow-up after a question; waiting for the visitor');
+        });
+    }
+
     // Phase 7 — first-audio latency: the framework's own realtime-model
     // metrics already measure time-to-first-audio-token per turn (`ttftMs`,
     // -1 when a turn produced no audio at all — skipped, not a latency
@@ -2488,7 +2525,8 @@ async function runSession(ctx) {
                 utterances.record(text, { interrupted: item.interrupted === true });
                 if (item.interrupted !== true && conversationIdlePolicy.onAssistantUtterance(text, {
                     presentationActive: Boolean(playbookRuntime && !playbookRuntime.completed)
-                })) {
+                }) && !rolePrompt) {
+                    // The turn-taking policy sets its own window (idleMs below).
                     silence.expectResponse(15000);
                 }
             }
@@ -2573,10 +2611,15 @@ async function runSession(ctx) {
     // instead of a bigger guess, which is what makes 500ms safe to use here
     // again.
     const silence = createSilenceDriver({
-        idleMs: Number(process.env.AGENT_IDLE_NUDGE_MS ?? 500),
+        idleMs: rolePrompt
+            ? () => conversationIdlePolicy.idleMs({
+                presentationActive: Boolean(playbookActive && playbookRuntime && !playbookRuntime.completed)
+            })
+            : Number(process.env.AGENT_IDLE_NUDGE_MS ?? 500),
         onIdle: ({ consecutive }) => {
             const presentationActive = Boolean(playbookActive && playbookRuntime
                 && !playbookRuntime.completed);
+            const afterQuestion = conversationIdlePolicy.awaitingAnswer;
             const action = conversationIdlePolicy.decide({ presentationActive });
             if (action === 'advance_presentation') {
                 playbookRuntime.signal('silence');
@@ -2584,8 +2627,22 @@ async function runSession(ctx) {
             }
             if (action === 'wait') return;
             try {
+                if (action === 'carry_on') {
+                    agentSession.generateReply({
+                        instructions: buildCarryOnInstructions({
+                            carryOn: rolePrompt.carryOn,
+                            recentUtterances: utterances.recent().map((entry) => entry.text),
+                            languageDisplay
+                        })
+                    });
+                    log.info('carrying on after a quiet moment', { consecutive });
+                    timeline.emit(TIMELINE_EVENTS.NUDGE_SENT, { consecutive, kind: 'carry_on' });
+                    return;
+                }
                 agentSession.generateReply({
-                    instructions: buildPresenceCheckInstructions(languageDisplay),
+                    instructions: rolePrompt
+                        ? buildWaitingLineInstructions({ afterQuestion, languageDisplay })
+                        : buildPresenceCheckInstructions(languageDisplay),
                     toolChoice: 'none'
                 });
                 log.info('single presence check sent', { consecutive });
@@ -2660,6 +2717,10 @@ async function runSession(ctx) {
         ev.speechHandle.addDoneCallback(() => {
             activeSpeechCount = Math.max(0, activeSpeechCount - 1);
             if (activeSpeechCount === 0) {
+                if (settleToListening && agentSession.agentState === 'thinking') {
+                    settleToListening = false;
+                    agentSession._updateAgentState('listening');
+                }
                 applyAcceptedMemoryProjection();
                 void (async () => {
                     await dynamicDemoCoordinator?.answerDelivered();
@@ -2794,7 +2855,7 @@ async function runSession(ctx) {
                 });
             }
         }
-        conversationIdlePolicy.onVisitorTurn();
+        conversationIdlePolicy.onVisitorTurn(ev.transcript);
         customerAnswerSpeechFloor = speechSequence + 1;
         adaptiveSurveyProducer?.cancel('new_customer_utterance');
         dynamicPlaybookStore?.dispatch({ type: 'MEMORY_TURN_ADVANCED' });
@@ -2969,7 +3030,9 @@ async function runSession(ctx) {
                             productName: product.name,
                             productDescription: product.description,
                             languageDisplay,
-                            greeter: getRolePrompt(agentDoc.persona?.role)?.greeter
+                            greeter: rolePrompt?.greeter,
+                            opening: rolePrompt?.opening,
+                            knownIntent: Boolean(preCallIntent)
                         }),
                         toolChoice: 'none'
                     });
@@ -3222,6 +3285,12 @@ async function runSession(ctx) {
                 log.info('Chat message received from visitor', { text: data.text });
                 if (!realtimeGate.started) {
                     realtimeGate.handleTrackSubscribed({ kind: 1 });
+                }
+                // A typed message is a visitor turn like a spoken one: it answers
+                // the open question and restarts the quiet-time budget.
+                if (rolePrompt) {
+                    conversationIdlePolicy.onVisitorTurn(data.text);
+                    silence.resetConsecutive();
                 }
                 agentSession.generateReply({ userInput: data.text }).catch((err) => {
                     log.warn('generateReply with user input failed:', { error: err?.message });

@@ -10,7 +10,10 @@ export {
     buildIdleNudgeInstructions,
     buildSurveyAcknowledgementInstructions,
     wrapDirective,
-    buildGreetingInstructions
+    buildGreetingInstructions,
+    buildCarryOnInstructions,
+    buildWaitingLineInstructions,
+    withRoleStepRules
 } from './proactive.js';
 export { classifyStartIntent, shouldStartMeeting, buildWaitingRoomPrompt } from './meeting.js';
 export { buildRosterNote, buildTurnResponseInstruction, resolveSpeaker } from './roster.js';

@@ -33,3 +33,38 @@ export function isDirectivelessAdvanceStepFollowup(event) {
     const calls = event.speechHandle?.parent?.chatItems?.filter((item) => item.type === 'function_call') ?? [];
     return calls.length > 0 && calls.every((call) => call.name === 'advance_step');
 }
+
+/** Whether a spoken line ends by asking something (closing quotes allowed). */
+export function endsWithQuestion(text) {
+    return /\?["'”’»)\s]*$/.test(String(text ?? ''));
+}
+
+/** The words of one assistant message item. */
+export function spokenText(item) {
+    if (typeof item?.textContent === 'string') return item.textContent;
+    return (Array.isArray(item?.content) ? item.content : [])
+        .map((part) => (typeof part === 'string' ? part : part?.text ?? part?.transcript ?? ''))
+        .join('');
+}
+
+/**
+ * The same SDK auto-follow-up, after a turn that asked the visitor something
+ * and also called a tool (marking the thing it asked about, say). The question
+ * is already out, so all a follow-up can do is ask it again or answer it for
+ * the visitor — reproduced against the live model: "100 liraya yüzde 10 KDV
+ * eklenince toplam kaç lira eder?", then one second later "toplam 110 lira
+ * olur". Whatever the tool returned stays in the model's context for the next
+ * real turn.
+ *
+ * Only for categories that wait for answers (agent-roles.js) — never applied
+ * to the sales agent.
+ *
+ * @param {object} event a SpeechCreatedEvent-shaped object
+ * @returns {boolean}
+ */
+export function isFollowupAfterQuestion(event) {
+    if (event?.source !== 'tool_response') return false;
+    const spoken = event.speechHandle?.parent?.chatItems
+        ?.filter((item) => item.type === 'message' && item.role === 'assistant') ?? [];
+    return spoken.length > 0 && endsWithQuestion(spokenText(spoken[spoken.length - 1]));
+}

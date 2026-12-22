@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { isDirectivelessAdvanceStepFollowup } from './followup-guard.js';
+import {
+    endsWithQuestion, isDirectivelessAdvanceStepFollowup, isFollowupAfterQuestion
+} from './followup-guard.js';
 
 function functionCall(name) {
     return { type: 'function_call', name };
@@ -76,5 +78,30 @@ describe('isDirectivelessAdvanceStepFollowup', () => {
         expect(() => isDirectivelessAdvanceStepFollowup(null)).not.toThrow();
         expect(isDirectivelessAdvanceStepFollowup(null)).toBe(false);
         expect(() => isDirectivelessAdvanceStepFollowup(undefined)).not.toThrow();
+    });
+});
+
+describe('isFollowupAfterQuestion', () => {
+    const said = (text) => ({ type: 'message', role: 'assistant', content: [text] });
+    const after = (...chatItems) => ({ source: 'tool_response', speechHandle: { parent: { chatItems } } });
+
+    it('catches the follow-up of a turn that already asked the visitor something', () => {
+        expect(isFollowupAfterQuestion(after(said('Toplam kaç lira eder?'), functionCall('highlight')))).toBe(true);
+        expect(isFollowupAfterQuestion(after(functionCall('highlight'), said('Oldu mu?')))).toBe(true);
+    });
+
+    it('never touches a follow-up that still has an answer to give', () => {
+        expect(isFollowupAfterQuestion(after(functionCall('search_knowledge')))).toBe(false);
+        expect(isFollowupAfterQuestion(after(said('Hemen bakalım.'), functionCall('search_knowledge')))).toBe(false);
+        expect(isFollowupAfterQuestion({ ...after(said('Oldu mu?')), source: 'generate_reply' })).toBe(false);
+        expect(isFollowupAfterQuestion(null)).toBe(false);
+        expect(isFollowupAfterQuestion({ source: 'tool_response' })).toBe(false);
+    });
+
+    it('recognizes a closing question, including inside quotes', () => {
+        expect(endsWithQuestion('Doğru mu? ')).toBe(true);
+        expect(endsWithQuestion('Şöyle sorulur: "KDV dahil mi?"')).toBe(true);
+        expect(endsWithQuestion('Neden mi? Çünkü vergi eklenir.')).toBe(false);
+        expect(endsWithQuestion(undefined)).toBe(false);
     });
 });
